@@ -27,7 +27,7 @@ function buildCommand(name, description) {
       opt.setName('amount').setDescription('Whole number of points').setRequired(true).setMinValue(1).setMaxValue(MAX_AMOUNT),
     )
     .addStringOption((opt) =>
-      opt.setName('reason').setDescription('Reason for this adjustment').setRequired(true).setMaxLength(200),
+      opt.setName('reason').setDescription('Reason for this adjustment (3–200 characters)').setRequired(true).setMinLength(3).setMaxLength(200),
     )
     .addStringOption((opt) =>
       opt.setName('request_id').setDescription('Reuse an ID from a timed-out request').setRequired(false).setMaxLength(100),
@@ -48,18 +48,26 @@ async function resolvePlayer(input) {
   const raw = input.trim().replace(/^@/, '');
   if (/^\d+$/.test(raw)) {
     const userId = Number(raw);
-    return Number.isSafeInteger(userId) && userId > 0 ? { userId, label: `UserId ${userId}` } : null;
+    return Number.isSafeInteger(userId) && userId > 0
+      ? { player: { userId, label: `UserId ${userId}` } }
+      : { error: 'That numeric UserId is invalid. Enter a positive Roblox UserId.' };
   }
-  if (!USERNAME_PATTERN.test(raw)) return null;
+  if (!USERNAME_PATTERN.test(raw)) {
+    return { error: 'Enter a Roblox username (3–20 letters, numbers, or underscores) or a positive numeric UserId.' };
+  }
   const user = await lookupUsername(raw, { excludeBannedUsers: false });
-  return user ? { userId: user.id, label: user.name || raw } : null;
+  return user
+    ? { player: { userId: user.id, label: user.name || raw } }
+    : { error: `Could not resolve Roblox username “${raw}”. Check its spelling or try the player's numeric UserId.` };
 }
 
 function errorMessage(err) {
   if (err instanceof OpenCloudError) {
     if (err.code === 'not_configured') return 'Roblox Open Cloud is not configured on this bot.';
     if (err.code === 'rate_limited' || err.code === 'auth') return err.message;
-    if (err.code === 'api') return 'Roblox Open Cloud rejected the request. Check the API key permissions and try again.';
+    if (err.code === 'invalid_command') return err.message;
+    if (err.code === 'api') return `${err.message}. Check that the Open Cloud key has MessagingService publish access for this universe.`;
+    if (err.code === 'network') return 'The bot could not reach Roblox Open Cloud. Check the bot host’s network connection and try again.';
     return 'Could not send the point adjustment to the Roblox game.';
   }
   return 'Unexpected error while updating points.';
@@ -71,8 +79,9 @@ async function executePoints(interaction, direction) {
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   try {
-    const player = await resolvePlayer(interaction.options.getString('user', true));
-    if (!player) return interaction.editReply('Enter a valid Roblox username or numeric UserId.');
+    const resolved = await resolvePlayer(interaction.options.getString('user', true));
+    if (!resolved.player) return interaction.editReply(resolved.error);
+    const player = resolved.player;
 
     const amount = interaction.options.getInteger('amount', true);
     const reason = interaction.options.getString('reason', true).trim();
@@ -108,7 +117,11 @@ async function executePoints(interaction, direction) {
       allowedMentions: { parse: [] },
     });
   } catch (err) {
-    log.error(`/${interaction.commandName} failed`, err);
+    log.error(`/${interaction.commandName} failed`, {
+      message: err instanceof Error ? err.message : String(err),
+      code: err instanceof OpenCloudError ? err.code : 'unexpected',
+      status: err instanceof OpenCloudError ? err.status : undefined,
+    });
     return interaction.editReply(errorMessage(err));
   }
 }

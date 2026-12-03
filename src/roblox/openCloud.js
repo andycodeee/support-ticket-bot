@@ -116,5 +116,17 @@ export async function publishMessage({ topic, message }) {
   if (res.status >= 500) {
     throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}; the message may have been accepted`, res.status);
   }
-  if (!res.ok) throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}`, res.status);
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = (await res.text()).replace(/\s+/g, ' ').slice(0, 300);
+    } catch {
+      // The status code is enough to identify the failure if Roblox returned no readable body.
+    }
+    throw new OpenCloudError(
+      'api',
+      `Roblox MessagingService publish failed with HTTP ${res.status}${detail ? `: ${detail}` : ''}`,
+      res.status,
+    );
+  }
 }
