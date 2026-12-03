@@ -3,8 +3,10 @@ import { config } from '../../config.js';
 import { log } from '../../logger.js';
 import { checkPurchaseCommand } from './checkpurchase.js';
 import { pointLogCommand } from './pointlog.js';
+import { checkBanCommand } from './checkban.js';
+import { addPointsCommand, removePointsCommand } from './points.js';
 
-export const commands = [checkPurchaseCommand, pointLogCommand];
+export const commands = [checkPurchaseCommand, pointLogCommand, checkBanCommand, addPointsCommand, removePointsCommand];
 
 /** Registers slash commands to the configured guild. Safe to run on every startup. */
 export async function registerCommands() {

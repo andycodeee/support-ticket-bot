@@ -67,6 +67,10 @@ Health check: `curl http://localhost:3000/health` should return `{"ok":true}`.
 | `AI_TIMEOUT_MS` | Maximum time to wait for AI analysis per ticket. Default `30000`. |
 | `ROBLOX_PROFILE_DATASTORE` | ProfileStore DataStore name used by `/pointlog`. Defaults to `Production`. |
 | `ROBLOX_PROFILE_SCOPE` | ProfileStore DataStore scope used by `/pointlog`. Defaults to `global`. |
+| `POINTS_DATASTORE` | Numeric points DataStore used by `/addpoints` and `/removepoints`; required for those commands. |
+| `POINTS_SCOPE` | Scope for `POINTS_DATASTORE`. Defaults to `global`. |
+| `ROBLOX_API_KEY` | Open Cloud key used for Roblox DataStore lookups; point adjustments additionally require write permission for `POINTS_DATASTORE`. |
+| `ROBLOX_UNIVERSE_ID` | Universe containing the Roblox DataStores. |
 
 To get role and channel IDs, enable Developer Mode in Discord (User Settings → Advanced), then right-click a channel or role and choose **Copy ID**.
 
@@ -265,3 +269,10 @@ Usernames are resolved with Roblox's public username lookup API; numeric UserIds
 **Categories** are now `Report`, `FailedPurcahse`, `Bug`, and `Other`. Roblox sends `"category": "Other"` the same way as the others.
 
 **Routing:** `Other` tickets are posted to the channel set in `OTHER_SUPPORT_CHANNEL_ID`. If that variable is empty, they go to `SUPPORT_CHANNEL_ID`. Every other category still goes to the support channel. The bot needs View Channel, Send Messages, and Embed Links in the new channel.
+
+## 14. Ban and points admin commands
+
+- `/checkban user:<username or UserId>` reads the player's entry from the `ModerationData` Standard DataStore, using the UserId as the key and the `global` scope. A missing entry means not banned; an existing entry means banned unless it explicitly contains a false `banned`/`isBanned` flag. Numeric UserIds can be used if Roblox username lookup cannot resolve the account.
+- `/addpoints user:<username or UserId> amount:<positive whole number> reason:<reason>` and `/removepoints ...` adjust numeric entries in `POINTS_DATASTORE`, keyed by UserId. They do not write to the ProfileStore fallback. The bot checks the current value, refuses removals larger than the observed balance, and records the administrator, target, amount, balance, and reason in the service logs. These commands are administrator-only and responses are ephemeral.
+
+Set `POINTS_DATASTORE` and, if needed, `POINTS_SCOPE` in the bot environment. The configured points entries must be numeric; structured point records are rejected to avoid overwriting unknown fields. The Open Cloud API key needs read access to `ModerationData` and `POINTS_DATASTORE`, plus write access to `POINTS_DATASTORE`. Prefer a dedicated key with only those permissions. Because Roblox game servers may also change balances, ensure the game uses the same numeric DataStore and account for concurrent in-game point changes. If an adjustment times out or returns an uncertain server error, check the balance before retrying; the bot intentionally does not retry non-idempotent increments.

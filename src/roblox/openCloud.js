@@ -74,3 +74,44 @@ export async function getEntry({ datastoreName, scope = 'global', entryKey }) {
   }
   throw new OpenCloudError('network', 'Could not reach Roblox Open Cloud');
 }
+
+/** Atomically increments a numeric Standard DataStore entry through Open Cloud. */
+export async function incrementEntry({ datastoreName, scope = 'global', entryKey, amount }) {
+  if (!openCloudConfigured()) {
+    throw new OpenCloudError('not_configured', 'Roblox Open Cloud is not configured');
+  }
+  if (!Number.isSafeInteger(amount) || amount === 0) {
+    throw new OpenCloudError('invalid_amount', 'Increment amount must be a non-zero safe integer');
+  }
+
+  const params = new URLSearchParams({ datastoreName, scope, entryKey, amount: String(amount) });
+  const url = `${BASE_URL}/${config.roblox.universeId}/standard-datastores/datastore/entries/entry/increment?${params}`;
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'x-api-key': config.roblox.apiKey, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // Increment is non-idempotent: do not retry an uncertain request and risk a duplicate adjustment.
+    throw new OpenCloudError('network', 'Could not confirm the Roblox Open Cloud increment');
+  }
+
+  if (res.status === 429) {
+    const retryAfter = Math.min(Number(res.headers.get('retry-after')) || 10, 300);
+    throw new OpenCloudError('rate_limited', `Roblox rate limit reached. Try again in ${retryAfter}s.`, 429);
+  }
+  if (res.status === 401 || res.status === 403) {
+    throw new OpenCloudError(
+      'auth',
+      'Roblox rejected the Open Cloud API key. Check that it has DataStore read and write access and that its IP allowlist permits this server.',
+      res.status,
+    );
+  }
+  if (res.status >= 500) {
+    throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}; the increment may have been applied`, res.status);
+  }
+  if (!res.ok) throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}`, res.status);
+}

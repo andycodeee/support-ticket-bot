@@ -44,12 +44,12 @@ export function getAssetName(assetId) {
   });
 }
 
-export async function lookupUsername(username) {
+export async function lookupUsername(username, { excludeBannedUsers = true } = {}) {
   try {
     const res = await fetch('https://users.roblox.com/v1/usernames/users', {
       method: 'POST',
       headers: { Accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({ usernames: [username], excludeBannedUsers: true }),
+      body: JSON.stringify({ usernames: [username], excludeBannedUsers }),
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
