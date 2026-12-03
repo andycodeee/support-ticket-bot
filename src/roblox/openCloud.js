@@ -75,28 +75,31 @@ export async function getEntry({ datastoreName, scope = 'global', entryKey }) {
   throw new OpenCloudError('network', 'Could not reach Roblox Open Cloud');
 }
 
-/** Atomically increments a numeric Standard DataStore entry through Open Cloud. */
-export async function incrementEntry({ datastoreName, scope = 'global', entryKey, amount }) {
+/** Publishes a message to a live Roblox experience through Open Cloud. */
+export async function publishMessage({ topic, message }) {
   if (!openCloudConfigured()) {
     throw new OpenCloudError('not_configured', 'Roblox Open Cloud is not configured');
   }
-  if (!Number.isSafeInteger(amount) || amount === 0) {
-    throw new OpenCloudError('invalid_amount', 'Increment amount must be a non-zero safe integer');
+  if (typeof topic !== 'string' || !topic || typeof message !== 'string' || !message) {
+    throw new OpenCloudError('invalid_message', 'A topic and message are required');
   }
-
-  const params = new URLSearchParams({ datastoreName, scope, entryKey, amount: String(amount) });
-  const url = `${BASE_URL}/${config.roblox.universeId}/standard-datastores/datastore/entries/entry/increment?${params}`;
+  const url = `https://apis.roblox.com/cloud/v2/universes/${encodeURIComponent(config.roblox.universeId)}:publishMessage`;
 
   let res;
   try {
     res = await fetch(url, {
       method: 'POST',
-      headers: { 'x-api-key': config.roblox.apiKey, Accept: 'application/json' },
+      headers: {
+        'x-api-key': config.roblox.apiKey,
+        Accept: 'application/json',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ topic, message }),
       signal: AbortSignal.timeout(10_000),
     });
   } catch {
-    // Increment is non-idempotent: do not retry an uncertain request and risk a duplicate adjustment.
-    throw new OpenCloudError('network', 'Could not confirm the Roblox Open Cloud increment');
+    // Let caller poll the idempotency key before considering a retry.
+    throw new OpenCloudError('network', 'Could not confirm whether Roblox accepted the message');
   }
 
   if (res.status === 429) {
@@ -106,12 +109,12 @@ export async function incrementEntry({ datastoreName, scope = 'global', entryKey
   if (res.status === 401 || res.status === 403) {
     throw new OpenCloudError(
       'auth',
-      'Roblox rejected the Open Cloud API key. Check that it has DataStore read and write access and that its IP allowlist permits this server.',
+      'Roblox rejected the Open Cloud API key. Check that it has messaging-service publish access and that its IP allowlist permits this server.',
       res.status,
     );
   }
   if (res.status >= 500) {
-    throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}; the increment may have been applied`, res.status);
+    throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}; the message may have been accepted`, res.status);
   }
   if (!res.ok) throw new OpenCloudError('api', `Open Cloud returned HTTP ${res.status}`, res.status);
 }

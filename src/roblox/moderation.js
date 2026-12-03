@@ -2,12 +2,12 @@ import { getEntry } from './openCloud.js';
 
 const DATASTORE = 'ModerationData';
 
-/** Checks a UserId-keyed ModerationData entry. An existing entry is considered an active ban. */
+/** Checks a ban_<UserId>-keyed ModerationData entry. An existing entry is an active ban. */
 export async function fetchBan(userId) {
   const value = await getEntry({
     datastoreName: DATASTORE,
     scope: 'global',
-    entryKey: String(userId),
+    entryKey: `ban_${userId}`,
   });
   if (value === null) return { found: false, banned: false };
 

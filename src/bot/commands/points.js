@@ -6,28 +6,13 @@ import {
 } from 'discord.js';
 import { config } from '../../config.js';
 import { log } from '../../logger.js';
-import { getEntry, incrementEntry, OpenCloudError, openCloudConfigured } from '../../roblox/openCloud.js';
+import { OpenCloudError, openCloudConfigured } from '../../roblox/openCloud.js';
+import { requestPointAdjustment } from '../../roblox/botCommands.js';
 import { lookupUsername } from '../../roblox/publicApis.js';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_]{3,20}$/;
 const MAX_AMOUNT = 1_000_000_000;
 const NOT_ADMIN = 'Only server administrators can use this command.';
-const userLocks = new Map();
-
-async function withUserLock(userId, action) {
-  const key = String(userId);
-  const previous = userLocks.get(key) ?? Promise.resolve();
-  let release;
-  const current = new Promise((resolve) => { release = resolve; });
-  userLocks.set(key, current);
-  await previous;
-  try {
-    return await action();
-  } finally {
-    release();
-    if (userLocks.get(key) === current) userLocks.delete(key);
-  }
-}
 
 function buildCommand(name, description) {
   return new SlashCommandBuilder()
@@ -43,6 +28,9 @@ function buildCommand(name, description) {
     )
     .addStringOption((opt) =>
       opt.setName('reason').setDescription('Reason for this adjustment').setRequired(true).setMaxLength(200),
+    )
+    .addStringOption((opt) =>
+      opt.setName('request_id').setDescription('Reuse an ID from a timed-out request').setRequired(false).setMaxLength(100),
     );
 }
 
@@ -71,12 +59,8 @@ function errorMessage(err) {
   if (err instanceof OpenCloudError) {
     if (err.code === 'not_configured') return 'Roblox Open Cloud is not configured on this bot.';
     if (err.code === 'rate_limited' || err.code === 'auth') return err.message;
-    if (err.code === 'unsupported_points_value') return 'This player has a non-numeric points record. Adjustments only support numeric POINTS_DATASTORE entries.';
-    if (err.code === 'insufficient_points') return 'The player does not have enough points for that removal.';
-    if (err.code === 'network' || err.code === 'api') {
-      return 'Roblox did not confirm the adjustment. Check the player balance before retrying to avoid applying it twice.';
-    }
-    return 'Could not update the points in Roblox Open Cloud.';
+    if (err.code === 'api') return 'Roblox Open Cloud rejected the request. Check the API key permissions and try again.';
+    return 'Could not send the point adjustment to the Roblox game.';
   }
   return 'Unexpected error while updating points.';
 }
@@ -84,9 +68,6 @@ function errorMessage(err) {
 async function executePoints(interaction, direction) {
   if (!isAdmin(interaction)) return interaction.reply(ephemeral(NOT_ADMIN));
   if (!openCloudConfigured()) return interaction.reply(ephemeral('Roblox Open Cloud is not configured on this bot.'));
-  if (!config.roblox.pointsDatastore) {
-    return interaction.reply(ephemeral('Set POINTS_DATASTORE before using point adjustment commands.'));
-  }
 
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   try {
@@ -97,38 +78,33 @@ async function executePoints(interaction, direction) {
     const reason = interaction.options.getString('reason', true).trim();
     if (!reason) return interaction.editReply('Provide a non-empty reason for this adjustment.');
 
-    const datastoreName = config.roblox.pointsDatastore;
-    const scope = config.roblox.pointsScope;
-    const entryKey = String(player.userId);
-    const newBalance = await withUserLock(player.userId, async () => {
-      const current = await getEntry({ datastoreName, scope, entryKey });
-      if (current !== null && (!Number.isSafeInteger(current) || current < 0)) {
-        throw new OpenCloudError('unsupported_points_value', 'Points record is not a non-negative integer');
-      }
-
-      const balance = current ?? 0;
-      if (direction < 0 && amount > balance) {
-        throw new OpenCloudError('insufficient_points', 'Cannot remove more points than the current balance');
-      }
-      const updatedBalance = balance + direction * amount;
-      if (updatedBalance < 0 || !Number.isSafeInteger(updatedBalance)) {
-        throw new OpenCloudError('unsupported_points_value', 'Adjustment would create an invalid balance');
-      }
-
-      await incrementEntry({ datastoreName, scope, entryKey, amount: direction * amount });
-      return updatedBalance;
+    const result = await requestPointAdjustment({
+      type: interaction.commandName,
+      userId: player.userId,
+      amount,
+      reason,
+      requestId: interaction.options.getString('request_id') ?? undefined,
+      botName: interaction.user.username,
     });
-    log.info(`/${interaction.commandName} applied`, {
+    log.info(`/${interaction.commandName} ${result.pending ? 'pending' : result.ok ? 'applied' : 'rejected'}`, {
       adminId: interaction.user.id,
       userId: player.userId,
       amount: direction * amount,
-      balance: newBalance,
+      requestId: result.id,
+      mode: result.mode,
       reason,
     });
 
     const verb = direction > 0 ? 'Added' : 'Removed';
+    const status = result.pending
+      ? '⏳'
+      : result.ok
+        ? '✅'
+        : '❌';
+    const gameMessage = result.message ? `\n${escapeMarkdown(result.message)}` : '';
+    const modeMessage = result.ok ? ` Applied ${result.mode === 'offline' ? 'for the next join' : 'on the live server'}.` : '';
     return interaction.editReply({
-      content: `${verb} ${amount.toLocaleString('en-US')} points ${direction > 0 ? 'to' : 'from'} ${escapeMarkdown(player.label)}. Expected balance after adjustment: ${newBalance.toLocaleString('en-US')}.\nReason: ${escapeMarkdown(reason)}`,
+      content: `${status} ${result.pending ? 'Point adjustment status is unknown' : result.ok ? `${verb} ${amount.toLocaleString('en-US')} points ${direction > 0 ? 'to' : 'from'} ${escapeMarkdown(player.label)}.` : 'The game rejected the point adjustment.'}${modeMessage}${gameMessage}\nRequest: ${result.id}`,
       allowedMentions: { parse: [] },
     });
   } catch (err) {
